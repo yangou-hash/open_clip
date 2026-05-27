@@ -151,3 +151,23 @@ core.*
 
 # Allow
 !src/evaluation/misc/results_dbs/*
+
+# Local experiment artifacts
+experiments/**/logs/
+experiments/**/*_data/
+experiments/**/visualizations/
+visualizations/
+*.pth
+*.safetensors
+*.csv
+*.json
+*.jsonl
+!src/open_clip/model_configs/*.json
+!pyproject.toml
+!.github/**/*.yml
+!.github/**/*.yaml
+
+# Large/generated local assets
+*.pdf
+*.png
+!docs/CLIP.png

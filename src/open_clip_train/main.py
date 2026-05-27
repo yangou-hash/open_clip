@@ -68,6 +68,25 @@ def get_latest_checkpoint(path: str, remote : bool):
     return None
 
 
+def get_latest_epoch_checkpoint(path: str, remote: bool):
+    if remote:
+        result = subprocess.run(["aws", "s3", "ls", path + "/"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if result.returncode == 1:
+            return None
+        checkpoints = [
+            os.path.join(path, x.split(' ')[-1])
+            for x in result.stdout.decode().split('\n')[:-1]
+            if re.search(r'epoch_\d+\.pt$', x.split(' ')[-1])
+        ]
+    else:
+        checkpoints = glob.glob(os.path.join(path, "epoch_*.pt"))
+        checkpoints = [x for x in checkpoints if re.search(r'epoch_\d+\.pt$', os.path.basename(x))]
+    if checkpoints:
+        checkpoints = sorted(checkpoints, key=natural_key)
+        return checkpoints[-1]
+    return None
+
+
 def main(args):
     args = parse_args(args)
 
@@ -375,7 +394,28 @@ def main(args):
     # optionally resume from a checkpoint
     start_epoch = 0
     if args.resume is not None:
-        checkpoint = pt_load(args.resume, map_location='cpu')
+        resume_path = args.resume
+        try:
+            checkpoint = pt_load(resume_path, map_location='cpu')
+        except RuntimeError as e:
+            if args.resume == os.path.join(args.checkpoint_path, LATEST_CHECKPOINT_NAME):
+                fallback_resume = get_latest_epoch_checkpoint(
+                    args.checkpoint_path, remote=args.remote_sync is not None
+                )
+                if fallback_resume is not None:
+                    logging.warning(
+                        f"Failed to load latest checkpoint '{resume_path}': {e}. "
+                        f"Falling back to '{fallback_resume}'."
+                    )
+                    resume_path = fallback_resume
+                    args.resume = fallback_resume
+                    checkpoint = pt_load(resume_path, map_location='cpu')
+                else:
+                    raise RuntimeError(
+                        f"Failed to load latest checkpoint '{resume_path}' and no epoch_N.pt fallback exists."
+                    ) from e
+            else:
+                raise
         if 'epoch' in checkpoint:
             # resuming a train checkpoint w/ epoch and optimizer state
             start_epoch = checkpoint["epoch"]
@@ -387,11 +427,11 @@ def main(args):
                 optimizer.load_state_dict(checkpoint["optimizer"])
             if scaler is not None and 'scaler' in checkpoint:
                 scaler.load_state_dict(checkpoint['scaler'])
-            logging.info(f"=> resuming checkpoint '{args.resume}' (epoch {start_epoch})")
+            logging.info(f"=> resuming checkpoint '{resume_path}' (epoch {start_epoch})")
         else:
             # loading a bare (model only) checkpoint for fine-tune or evaluation
             model.load_state_dict(checkpoint)
-            logging.info(f"=> loaded checkpoint '{args.resume}' (epoch {start_epoch})")
+            logging.info(f"=> loaded checkpoint '{resume_path}' (epoch {start_epoch})")
 
     # initialize datasets
     tokenizer = get_tokenizer(args.model, cache_dir=args.cache_dir, context_length=args.force_context_length)
